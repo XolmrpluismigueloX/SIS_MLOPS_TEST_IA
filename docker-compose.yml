@@ -1,7 +1,7 @@
-name: sis-mlops
+name: sis-mlops-test
 
 x-sis-mlops-common: &sis-mlops-common
-  image: ${SIS_IMAGE:-sis-mlops:latest}
+  image: ${SIS_IMAGE:-sis-mlops-test:latest}
   build:
     context: .
     dockerfile: Dockerfile
@@ -20,7 +20,7 @@ x-sis-mlops-common: &sis-mlops-common
 services:
   api:
     <<: *sis-mlops-common
-    container_name: sis-mlops-api
+    container_name: sis-mlops-test-api
     restart: unless-stopped
     ports:
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
@@ -29,7 +29,7 @@ services:
 
   trainer:
     <<: *sis-mlops-common
-    container_name: sis-mlops-trainer
+    container_name: sis-mlops-test-trainer
     profiles: ["jobs"]
     entrypoint: ["python", "main.py"]
     command: ["pipeline", "--eda"]
@@ -40,7 +40,7 @@ services:
     build:
       context: .
       dockerfile: docker/mlflow.Dockerfile
-    container_name: sis-mlops-mlflow
+    container_name: sis-mlops-test-mlflow
     restart: unless-stopped
     env_file:
       - .env
@@ -65,7 +65,7 @@ services:
     build:
       context: .
       dockerfile: docker/airflow.Dockerfile
-    container_name: sis-mlops-airflow
+    container_name: sis-mlops-test-airflow
     profiles: ["airflow"]
     restart: unless-stopped
     env_file:
@@ -94,7 +94,7 @@ services:
   # MinIO local solo para desarrollo (en el VPS MinIO ya corre como servicio systemd del host)
   minio:
     image: minio/minio:latest
-    container_name: sis-mlops-minio
+    container_name: sis-mlops-test-minio
     profiles: ["local-minio"]
     environment:
       - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:-minioadmin}
@@ -108,7 +108,7 @@ services:
 
   minio-init:
     image: minio/mc:latest
-    container_name: sis-mlops-minio-init
+    container_name: sis-mlops-test-minio-init
     profiles: ["local-minio"]
     depends_on:
       - minio
