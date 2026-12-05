@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+
+*.parquet binary
+*.joblib binary
+*.ubj binary
+*.png binary
+*.jpg binary

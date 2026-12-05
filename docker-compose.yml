@@ -1,0 +1,127 @@
+name: sis-mlops
+
+x-sis-mlops-common: &sis-mlops-common
+  image: ${SIS_IMAGE:-sis-mlops:latest}
+  build:
+    context: .
+    dockerfile: Dockerfile
+  env_file:
+    - .env
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./config:/app/config:ro
+    - ./datasets:/app/datasets
+    - ./models:/app/models
+    - ./reports:/app/reports
+    - ./experiments:/app/experiments
+    - ./logs:/app/logs
+
+services:
+  api:
+    <<: *sis-mlops-common
+    container_name: sis-mlops-api
+    restart: unless-stopped
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+
+  trainer:
+    <<: *sis-mlops-common
+    container_name: sis-mlops-trainer
+    profiles: ["jobs"]
+    entrypoint: ["python", "main.py"]
+    command: ["pipeline", "--eda"]
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: docker/mlflow.Dockerfile
+    container_name: sis-mlops-mlflow
+    restart: unless-stopped
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - AWS_ACCESS_KEY_ID=${MINIO_ACCESS_KEY:-cambiar}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_SECRET_KEY:-cambiar}
+      - MLFLOW_S3_ENDPOINT_URL=http://${MINIO_ENDPOINT:-host.docker.internal:9000}
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5000}:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --default-artifact-root s3://${MLFLOW_BUCKET:-mlflow}/
+
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/airflow.Dockerfile
+    container_name: sis-mlops-airflow
+    profiles: ["airflow"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TZ=America/Lima
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__DEFAULT_TIMEZONE=America/Lima
+      - SIS_PROJECT_ROOT=/opt/sis-mlops
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./config:/opt/sis-mlops/config:ro
+      - ./datasets:/opt/sis-mlops/datasets
+      - ./models:/opt/sis-mlops/models
+      - ./reports:/opt/sis-mlops/reports
+      - ./experiments:/opt/sis-mlops/experiments
+      - ./logs:/opt/sis-mlops/logs
+      - ./main.py:/opt/sis-mlops/main.py:ro
+    command: standalone
+
+  # MinIO local solo para desarrollo (en el VPS MinIO ya corre como servicio systemd del host)
+  minio:
+    image: minio/minio:latest
+    container_name: sis-mlops-minio
+    profiles: ["local-minio"]
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:-minioadmin}
+      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY:-minioadmin123}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+    command: server /data --console-address ":9001"
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: sis-mlops-minio-init
+    profiles: ["local-minio"]
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 ${MINIO_ACCESS_KEY:-minioadmin} ${MINIO_SECRET_KEY:-minioadmin123};
+      mc mb -p local/analitica-datos || true;
+      mc mb -p local/${MLFLOW_BUCKET:-mlflow} || true;
+      mc mb -p local/mlops-artifacts || true;
+      exit 0;
+      "
+
+volumes:
+  mlflow-data:
+  minio-data:

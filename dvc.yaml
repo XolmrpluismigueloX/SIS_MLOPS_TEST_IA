@@ -1,0 +1,93 @@
+stages:
+  ingest:
+    cmd: python main.py ingest
+    deps:
+      - src/sis_mlops/data/ingestion.py
+      - src/sis_mlops/data/minio_client.py
+    params:
+      - config/config.yaml:
+          - data.source
+          - data.columns
+          - data.ingestion
+    outs:
+      - datasets/raw/atenciones_raw.parquet
+    metrics:
+      - reports/ingestion/ingestion_report.json:
+          cache: false
+
+  validate:
+    cmd: python main.py validate
+    deps:
+      - src/sis_mlops/data/validation.py
+      - datasets/raw/atenciones_raw.parquet
+    params:
+      - config/config.yaml:
+          - data.validation
+    metrics:
+      - reports/validation/validation_report.json:
+          cache: false
+
+  preprocess:
+    cmd: python main.py preprocess
+    deps:
+      - src/sis_mlops/data/preprocessing.py
+      - datasets/raw/atenciones_raw.parquet
+    params:
+      - config/config.yaml:
+          - preprocessing
+    outs:
+      - datasets/interim/atenciones_mensual.parquet
+    metrics:
+      - reports/preprocessing/preprocessing_report.json:
+          cache: false
+
+  features:
+    cmd: python main.py features
+    deps:
+      - src/sis_mlops/features/feature_engineering.py
+      - datasets/interim/atenciones_mensual.parquet
+    params:
+      - config/config.yaml:
+          - features
+    outs:
+      - datasets/processed/features.parquet
+      - datasets/processed/feature_engineer.joblib
+    metrics:
+      - reports/features/features_report.json:
+          cache: false
+
+  train:
+    cmd: python main.py train
+    deps:
+      - src/sis_mlops/training/trainer.py
+      - src/sis_mlops/training/split.py
+      - datasets/processed/features.parquet
+      - datasets/processed/feature_engineer.joblib
+    params:
+      - config/config.yaml:
+          - split
+          - model
+      - config/hyperparameters.yaml:
+          - models
+    outs:
+      - models/model.joblib
+      - models/holdout_predictions.parquet
+    metrics:
+      - models/metadata.json:
+          cache: false
+
+  evaluate:
+    cmd: python main.py evaluate
+    deps:
+      - src/sis_mlops/training/evaluator.py
+      - models/holdout_predictions.parquet
+      - models/metadata.json
+    params:
+      - config/config.yaml:
+          - evaluation
+    metrics:
+      - reports/evaluation/evaluation_report.json:
+          cache: false
+    plots:
+      - reports/evaluation/metrics_by_group.csv:
+          cache: false

@@ -1,0 +1,96 @@
+name: sis-mlops CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "config/**"
+      - "Dockerfile"
+      - "docker/**"
+      - "docker-compose.yml"
+      - "pyproject.toml"
+      - "main.py"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      entrenar:
+        description: "Ejecutar pipeline de entrenamiento tras desplegar"
+        type: boolean
+        default: false
+      optimizar:
+        description: "Ejecutar optimización Optuna durante el entrenamiento"
+        type: boolean
+        default: false
+
+concurrency:
+  group: sis-mlops-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Lint, Typecheck y Pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Instalar dependencias de desarrollo
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint con Ruff
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+      - name: Verificación de tipos con Mypy
+        run: mypy
+      - name: Pruebas unitarias y de integración con cobertura
+        run: pytest --cov=sis_mlops --cov-report=term-missing
+
+  deploy:
+    name: Despliegue a VPS Contabo
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Desplegar por SSH y verificar salud dentro del contenedor
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.VPS_REPO_PATH || '/u01/sis-mlops' }}"
+            git fetch origin main
+            git reset --hard "${{ github.sha }}"
+            test -f .env || { echo "ERROR: falta archivo .env en el servidor"; exit 1; }
+            docker compose build api mlflow
+            docker compose up -d mlflow api
+            if [ "${{ inputs.entrenar }}" = "true" ]; then
+              if [ "${{ inputs.optimizar }}" = "true" ]; then
+                docker compose --profile jobs run --rm trainer pipeline --eda --optimize
+              else
+                docker compose --profile jobs run --rm trainer pipeline --eda
+              fi
+            fi
+            for i in $(seq 1 15); do
+              if docker compose exec -T api curl -fsS http://127.0.0.1:8000/health; then
+                echo ""
+                echo "Healthcheck OK"
+                break
+              fi
+              echo "Esperando API ($i/15)..."
+              sleep 3
+              if [ "$i" -eq 15 ]; then
+                echo "ERROR: la API no respondió al healthcheck"
+                exit 1
+              fi
+            done
+            docker image prune -f

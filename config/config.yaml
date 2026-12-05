@@ -1,0 +1,131 @@
+# Configuración de comportamiento de sis-mlops (validada por Pydantic con extra="forbid").
+# Los secretos (claves MinIO, API_KEY, URIs sensibles) van únicamente en .env.
+
+project:
+  name: sis-mlops
+  version: "0.1.0"
+  random_state: 42
+
+paths:
+  source: datasets/source
+  raw: datasets/raw
+  interim: datasets/interim
+  processed: datasets/processed
+  models: models
+  experiments: experiments
+  reports: reports
+  logs: logs
+
+data:
+  # local lee datasets/source; minio lee desde el data lake (puede sobrescribirse con SIS_DATA_SOURCE)
+  source: local
+  minio:
+    bucket: analitica-datos
+    prefix: silver/sis/
+  local:
+    pattern: "**/*.parquet"
+  columns:
+    # La capa Silver del SIS no trae fecha: el periodo se construye con ano + mes
+    year_column: ano
+    month_column: mes
+    target_column: atenciones
+    # Granularidad operativa: una serie mensual por región y nivel de establecimiento
+    group_columns:
+      - region
+      - nivel_eess
+    categorical_columns:
+      - region
+      - nivel_eess
+    monthly_target: atenciones
+  ingestion:
+    # Evita cargar ~75M filas completas en RAM: proyecta columnas y pre-agrega por archivo
+    select_columns: true
+    aggregate_on_read: true
+    count_column: registros_origen
+  validation:
+    min_rows: 100
+    min_months: 18
+    max_null_ratio: 0.05
+    max_duplicate_ratio: 0.05
+    allow_negative_target: false
+    fail_on_error: true
+
+preprocessing:
+  unknown_label: DESCONOCIDO
+  # Normaliza variantes inconsistentes como ÁNCASH / ANCASH antes de agrupar
+  strip_accents: true
+  drop_duplicates: true
+  # Completa meses sin registro dentro del rango de cada serie con 0 atenciones
+  fill_missing_months: true
+  # Descarta el último mes si trae menos del 60 % de la mediana reciente (mes en curso incompleto)
+  drop_incomplete_last_month: true
+  incomplete_month_ratio: 0.60
+  exclude_values: {}
+  outliers:
+    # Recorte suave por IQR (factor 3.0) por serie para amortiguar picos de carga administrativa
+    method: iqr
+    factor: 3.0
+
+features:
+  # Horizonte de entrenamiento (1 paso); la inferencia multi-mes es recursiva
+  horizon: 1
+  lags: [1, 2, 3, 6, 12]
+  rolling_windows: [3, 6, 12]
+  ewm_alpha: 0.3
+  calendar_features: true
+  include_group_features: true
+  # Elimina filas iniciales sin lag máximo (12 meses) para evitar NaN en entrenamiento
+  drop_warmup: true
+
+split:
+  # Partición estrictamente temporal: validación para early stopping y test como holdout final
+  validation_months: 6
+  test_months: 6
+  cv_folds: 3
+
+model:
+  algorithm: xgboost
+  # Experimento documentado: log1p empeoró el WAPE de 4.8 % a 8.8 %, se mantiene en none
+  target_transform: none
+  early_stopping_rounds: 50
+  # Reentrenamiento final con todo el histórico usando el número óptimo de árboles
+  refit_on_full_data: true
+
+evaluation:
+  # WAPE es robusta ante series pequeñas (a diferencia del MAPE global)
+  primary_metric: wape
+  # Margen mínimo de mejora relativa para promover un challenger sobre el champion
+  promotion_tolerance: 0.0
+
+mlflow:
+  enabled: true
+  # Si MLflow no está disponible, el registro local sigue operando salvo que required=true
+  required: false
+  experiment_name: sis-atenciones-forecast
+  registered_model_name: sis-xgb-atenciones
+  champion_alias: champion
+
+artifacts:
+  upload_to_minio: false
+  bucket: mlops-artifacts
+  prefix: sis-mlops/
+
+inference:
+  default_horizon: 3
+  max_horizon: 12
+  # Lección aprendida: nivel_eess="0" ayuda al entrenamiento global pero no se publica en inferencia
+  exclude_values:
+    nivel_eess:
+      - "0"
+
+monitoring:
+  current_window_months: 6
+  psi_threshold: 0.20
+  ks_pvalue_threshold: 0.05
+  drift_share_threshold: 0.30
+  max_metric_degradation: 0.15
+
+api:
+  title: "SIS MLOps - API de Pronóstico de Atenciones"
+  host: "0.0.0.0"
+  port: 8000

@@ -1,0 +1,54 @@
+# Entornos y secretos
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+
+# Python y cachés
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Datos, artefactos, modelos, reportes y logs (se conservan las carpetas con .gitkeep)
+datasets/source/*
+!datasets/source/.gitkeep
+datasets/raw/*
+!datasets/raw/.gitkeep
+datasets/interim/*
+!datasets/interim/.gitkeep
+datasets/processed/*
+!datasets/processed/.gitkeep
+experiments/*
+!experiments/.gitkeep
+models/*
+!models/.gitkeep
+reports/*
+!reports/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# MLflow local y DVC
+mlruns/
+mlruns.db
+mlartifacts/
+.dvc/tmp/
+.dvc/cache/
+
+# Notebooks y editores
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
